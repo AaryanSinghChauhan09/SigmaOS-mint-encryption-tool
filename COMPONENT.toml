@@ -3,7 +3,7 @@ name = "SigmaOS-mint-encryption-tool"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Encryption tool for SigmaOS inspired by Linux Mint"
+description = "Encryption tool for SigmaOS SigmaOS-native component"
 upstream = []
 
 [contract]

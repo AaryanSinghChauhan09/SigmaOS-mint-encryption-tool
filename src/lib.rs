@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-mint-encryption-tool: mint encryption tool component model.
 //!
 //! Real implementation: encryptions, events, validation, deterministic storage.

@@ -1,6 +1,6 @@
 # SigmaOS-mint-encryption-tool
 
-Encryption tool for SigmaOS inspired by Linux Mint
+Encryption tool for SigmaOS SigmaOS-native component
 
 - **Category:** Developer Tools
 - **Engine:** encryption_tool
