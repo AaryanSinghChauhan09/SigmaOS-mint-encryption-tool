@@ -1,164 +1,120 @@
-//! SigmaOS-mint-encryption-tool — CLI over the persistent encryption store.
-//!
-//! Commands:
-//!   encryption add <id> <name> [kind] [detail]
-//!   encryption list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
-//!
-//! Store location: `--store PATH`, `$SIGMAOS_MINT_ENCRYPTION_TOOL_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/mint-encryption-tool.db`.
+//! sigmaos-mint-encryption-tool — LUKS device management, delegating
+//! to the system `cryptsetup` binary (like mint's Disks/encryption tool).
 
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use mint_encryption_tool::{Encryption, Event, MintEncryptionTool};
-
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-mint-encryption-tool: {msg}");
-    ExitCode::FAILURE
-}
+use std::process::{exit, Command};
 
 fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-mint-encryption-tool [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 encryption add <id> <name> [kind] [detail]\n\
-         \x20 encryption list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
-    std::process::exit(2);
+    eprintln!("usage: sigmaos-mint-encryption-tool <command> [args]");
+    eprintln!("commands:");
+    eprintln!("  luks-format <device> [--cipher C] [--key-size BITS]   format LUKS2");
+    eprintln!("  open <device> <name> [--key-file F]                unlock to /dev/mapper/<name>");
+    eprintln!("  close <name>                                       lock mapper device");
+    eprintln!("  status [device|name]                               show LUKS status");
+    eprintln!("  luks-dump <device>                                 dump LUKS header info");
+    eprintln!("  is-luks <device>                                   exit 0 if LUKS-formatted");
+    exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_MINT_ENCRYPTION_TOOL_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/mint-encryption-tool.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/mint-encryption-tool.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("mint-encryption-tool.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
+fn run(args: &[String]) -> i32 {
+    let status = Command::new("cryptsetup")
+        .args(args)
+        .status()
+        .unwrap_or_else(|e| {
+            eprintln!("sigmaos-mint-encryption-tool: cryptsetup: {e}");
+            exit(127);
+        });
+    status.code().unwrap_or(1)
+}
+
+fn opt_value(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+}
+
+fn strip_flags(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for a in args {
+        if skip {
+            skip = false;
+            continue;
         }
+        if a.starts_with("--") {
+            skip = true; // flag with value
+            continue;
+        }
+        out.push(a.clone());
     }
-    Ok((path, rest))
+    out
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn main() -> ExitCode {
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args.is_empty() {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match MintEncryptionTool::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "encryption" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_encryption(Encryption {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
+    let positional = strip_flags(&args[1..]);
+    let code = match args[0].as_str() {
+        "luks-format" => {
+            let Some(dev) = positional.first() else {
+                usage()
+            };
+            let mut cargs = vec!["luksFormat".to_string(), dev.clone()];
+            if let Some(c) = opt_value(&args[1..], "--cipher") {
+                cargs.push("--cipher".into());
+                cargs.push(c);
             }
-            Some("list") => {
-                for it in store.encryptions() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
+            if let Some(k) = opt_value(&args[1..], "--key-size") {
+                cargs.push("--key-size".into());
+                cargs.push(k);
             }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("encryptions: {}", store.encryption_count());
-            println!("events: {}", store.event_count());
+            run(&cargs)
         }
-        _ => usage(),
-    }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
+        "open" => {
+            if positional.len() < 2 {
+                usage();
+            }
+            let mut cargs = vec![
+                "open".to_string(),
+                positional[0].clone(),
+                positional[1].clone(),
+            ];
+            if let Some(kf) = opt_value(&args[1..], "--key-file") {
+                cargs.push("--key-file".into());
+                cargs.push(kf);
+            }
+            run(&cargs)
         }
-    }
-    ExitCode::SUCCESS
+        "close" => {
+            let Some(name) = positional.first() else {
+                usage()
+            };
+            run(&["close".to_string(), name.clone()])
+        }
+        "status" => {
+            if positional.is_empty() {
+                run(&["status".to_string()])
+            } else {
+                run(&["status".to_string(), positional[0].clone()])
+            }
+        }
+        "luks-dump" => {
+            let Some(dev) = positional.first() else {
+                usage()
+            };
+            run(&["luksDump".to_string(), dev.clone()])
+        }
+        "is-luks" => {
+            let Some(dev) = positional.first() else {
+                usage()
+            };
+            let code = run(&["isLuks".to_string(), dev.clone()]);
+            println!("{}: {}", dev, if code == 0 { "LUKS" } else { "not LUKS" });
+            code
+        }
+        other => {
+            eprintln!("sigmaos-mint-encryption-tool: unknown command: {other}");
+            usage();
+        }
+    };
+    exit(code);
 }
