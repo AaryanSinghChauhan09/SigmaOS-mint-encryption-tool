@@ -1,240 +1,246 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-mint-encryption-tool: mint encryption tool component model.
+//! SigmaOS-mint-encryption-tool: LUKS disk-encryption management.
 //!
-//! Real implementation: encryptions, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Real implementation over `cryptsetup`: LUKS header probing
+//! (`isLuks`), `luksFormat`/`luksOpen`/`luksClose`/`status`, and parsing
+//! of `luksDump` output into typed header/keyslot/token/digest info.
+//! Inspired by Linux Mint's mintencrypt/mintstick tools.
+//!
+//! Binary is `SIGMAOS_CRYPTSETUP` or `cryptsetup`.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::io;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Encryption {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+/// Parsed `cryptsetup luksDump` header information.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LuksHeader {
+    /// LUKS version (1 or 2).
+    pub version: u32,
+    /// Header UUID.
+    pub uuid: String,
+    /// Cipher spec, e.g. `aes-xts-plain64`.
+    pub cipher: Option<String>,
+    /// Cipher mode, e.g. `xts-plain64`.
+    pub cipher_mode: Option<String>,
+    /// Hash spec, e.g. `sha256`.
+    pub hash: Option<String>,
+    /// Key slots present (indices).
+    pub keyslots: Vec<u32>,
+    /// Tokens area entries.
+    pub tokens: Vec<String>,
+    /// Digest algorithms in use.
+    pub digests: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+fn cryptsetup_bin() -> String {
+    std::env::var("SIGMAOS_CRYPTSETUP")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "cryptsetup".to_string())
 }
 
-#[derive(Debug)]
-pub enum MintEncryptionToolError {
-    EmptyEncryptionName,
-    DuplicateEncryption(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
+fn run(args: &[&str]) -> io::Result<std::process::Output> {
+    Command::new(cryptsetup_bin())
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
 }
 
-impl fmt::Display for MintEncryptionToolError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyEncryptionName => write!(f, "encryption name must not be empty"),
-            Self::DuplicateEncryption(id) => write!(f, "duplicate encryption {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
+/// Does `path` contain a LUKS header? (`cryptsetup isLuks`)
+pub fn is_luks(path: &Path) -> bool {
+    run(&["isLuks", &path.display().to_string()])
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
-impl std::error::Error for MintEncryptionToolError {}
-
-pub struct MintEncryptionTool {
-    pub name: String,
-    encryptions: BTreeMap<String, Encryption>,
-    events: BTreeMap<String, Event>,
-}
-
-impl MintEncryptionTool {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            encryptions: BTreeMap::new(),
-            events: BTreeMap::new(),
+/// Parse `cryptsetup luksDump` text output.
+pub fn parse_luks_dump(text: &str) -> Option<LuksHeader> {
+    let mut h = LuksHeader {
+        version: 0,
+        uuid: String::new(),
+        cipher: None,
+        cipher_mode: None,
+        hash: None,
+        keyslots: Vec::new(),
+        tokens: Vec::new(),
+        digests: Vec::new(),
+    };
+    let mut section = "";
+    for line in text.lines() {
+        let line = line.trim_end();
+        if line.starts_with("Keyslots:") {
+            section = "keyslots";
+            continue;
         }
-    }
-
-    pub fn add_encryption(&mut self, item: Encryption) -> Result<(), MintEncryptionToolError> {
-        if item.name.trim().is_empty() {
-            return Err(MintEncryptionToolError::EmptyEncryptionName);
+        if line.starts_with("Tokens:") {
+            section = "tokens";
+            continue;
         }
-        let id = item.id.clone();
-        if self.encryptions.contains_key(&id) {
-            return Err(MintEncryptionToolError::DuplicateEncryption(id.clone()));
+        if line.starts_with("Digests:") {
+            section = "digests";
+            continue;
         }
-        self.encryptions.insert(id, item);
-        Ok(())
-    }
-
-    pub fn encryption_count(&self) -> usize {
-        self.encryptions.len()
-    }
-
-    pub fn get_encryption(&self, id: &str) -> Option<&Encryption> {
-        self.encryptions.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), MintEncryptionToolError> {
-        if event.subject.trim().is_empty() {
-            return Err(MintEncryptionToolError::EmptyEventSubject);
+        if line.starts_with("Segments:") || line.starts_with("Flags:") {
+            section = "";
+            continue;
         }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn encryptions(&self) -> impl Iterator<Item = &Encryption> {
-        self.encryptions.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.encryptions.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, MintEncryptionToolError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(MintEncryptionToolError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || MintEncryptionToolError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_encryption(Encryption {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
+        // Section entries like "  0: luks2" or "  0: pbkdf2" — numeric
+        // key, handled before generic Key:value fields.
+        if let Some((idx, val)) = line.split_once(':') {
+            if idx.trim().chars().all(|c| c.is_ascii_digit()) && !idx.trim().is_empty() {
+                match section {
+                    "keyslots" => h.keyslots.push(idx.trim().parse().unwrap_or(0)),
+                    "tokens" => h.tokens.push(val.trim().to_string()),
+                    "digests" => h.digests.push(val.trim().to_string()),
+                    _ => {}
                 }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
+                continue;
             }
         }
-        Ok(store)
+        // Header fields are "Key:\tvalue".
+        if let Some((k, v)) = line.split_once(':') {
+            let v = v.trim();
+            match k.trim() {
+                "Version" => h.version = v.parse().unwrap_or(0),
+                "UUID" => h.uuid = v.to_string(),
+                "Cipher" => h.cipher = Some(v.to_string()),
+                "Cipher mode" => h.cipher_mode = Some(v.to_string()),
+                "Hash" => h.hash = Some(v.to_string()),
+                _ => {}
+            }
+        }
     }
+    if h.version == 0 && h.uuid.is_empty() {
+        None
+    } else {
+        Some(h)
+    }
+}
+
+/// Dump LUKS header info for `path`. Errors when not a LUKS device.
+pub fn luks_dump(path: &Path) -> io::Result<LuksHeader> {
+    let out = run(&["luksDump", &path.display().to_string()])?;
+    if !out.status.success() {
+        return Err(io::Error::other(format!(
+            "cryptsetup luksDump failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    parse_luks_dump(&String::from_utf8_lossy(&out.stdout))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unparseable luksDump output"))
+}
+
+/// `cryptsetup status <name>` — is the mapper active?
+pub fn is_active(name: &str) -> bool {
+    run(&["status", name])
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Format a device/file as LUKS2. `key_file` may be `None` (then
+/// cryptsetup prompts — caller should pass a keyfile for batch use).
+pub fn luks_format(path: &Path, key_file: Option<&Path>) -> io::Result<()> {
+    let mut args: Vec<String> = vec![
+        "luksFormat".into(),
+        "--type".into(),
+        "luks2".into(),
+        "--batch-mode".into(),
+        path.display().to_string(),
+    ];
+    if let Some(kf) = key_file {
+        args.push("--key-file".into());
+        args.push(kf.display().to_string());
+    }
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run(&arg_refs)?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(gpg_like_err("luksFormat", &out))
+    }
+}
+
+/// Open a LUKS device: `cryptsetup open <dev> <name>`.
+pub fn luks_open(path: &Path, name: &str, key_file: Option<&Path>) -> io::Result<()> {
+    let mut args: Vec<String> = vec!["open".into(), path.display().to_string(), name.to_string()];
+    if let Some(kf) = key_file {
+        args.push("--key-file".into());
+        args.push(kf.display().to_string());
+    }
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run(&arg_refs)?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(gpg_like_err("open", &out))
+    }
+}
+
+/// Close a mapped device: `cryptsetup close <name>`.
+pub fn luks_close(name: &str) -> io::Result<()> {
+    let out = run(&["close", name])?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(gpg_like_err("close", &out))
+    }
+}
+
+fn gpg_like_err(op: &str, out: &std::process::Output) -> io::Error {
+    io::Error::other(format!(
+        "cryptsetup {op} failed ({}): {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_encryption(id: &str, name: &str) -> Encryption {
-        Encryption {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn parse_real_luksdump() {
+        let text = "LUKS header information\n\
+                    Version:\t2\n\
+                    Epoch:\t3\n\
+                    Metadata area:\t16384 [bytes]\n\
+                    Keyslots area:\t16744448 [bytes]\n\
+                    UUID:\t12345678-1234-1234-1234-123456789abc\n\
+                    Label:\t(sigmaos)\n\
+                    Subsystem:\t(tpm2)\n\
+                    Flags:\t\n\
+                    \n\
+                    Data segments:\n\
+                      0: crypt\n\
+                    \n\
+                    Keyslots:\n\
+                      0: luks2\n\
+                      1: luks2\n\
+                    \n\
+                    Tokens:\n\
+                      0: systemd-tpm2\n\
+                    \n\
+                    Digests:\n\
+                      0: pbkdf2\n\
+                      1: argon2id\n\
+                    \n\
+                    Segments:\n\
+                      0: crypt\n";
+        let h = parse_luks_dump(text).unwrap();
+        assert_eq!(h.version, 2);
+        assert_eq!(h.uuid, "12345678-1234-1234-1234-123456789abc");
+        assert_eq!(h.keyslots, vec![0, 1]);
+        assert_eq!(h.tokens, vec!["systemd-tpm2"]);
+        assert_eq!(h.digests, vec!["pbkdf2", "argon2id"]);
+        assert!(parse_luks_dump("not a luks dump").is_none());
     }
 
     #[test]
-    fn test_create() {
-        let m = MintEncryptionTool::new("MintEncryptionTool");
-        assert_eq!(m.name, "MintEncryptionTool");
-        assert_eq!(m.encryption_count(), 0);
-        assert_eq!(m.event_count(), 0);
-    }
-
-    #[test]
-    fn test_add_encryption() {
-        let mut m = MintEncryptionTool::new("MintEncryptionTool");
-        m.add_encryption(sample_encryption("a1", "Alpha")).unwrap();
-        assert_eq!(m.encryption_count(), 1);
-        assert!(m.get_encryption("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = MintEncryptionTool::new("MintEncryptionTool");
-        assert!(m.add_encryption(sample_encryption("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = MintEncryptionTool::new("MintEncryptionTool");
-        m.add_encryption(sample_encryption("x", "One")).unwrap();
-        assert!(m.add_encryption(sample_encryption("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = MintEncryptionTool::new("MintEncryptionTool");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn is_luks_rejects_plain_file() {
+        let f = std::env::temp_dir().join(format!("sigcrypt-{}", std::process::id()));
+        std::fs::write(&f, b"hello").unwrap();
+        assert!(!is_luks(&f));
+        let _ = std::fs::remove_file(&f);
     }
 }

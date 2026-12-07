@@ -1,120 +1,148 @@
-//! sigmaos-mint-encryption-tool — LUKS device management, delegating
-//! to the system `cryptsetup` binary (like mint's Disks/encryption tool).
+//! SigmaOS-mint-encryption-tool — LUKS management CLI.
+//!
+//! Commands:
+//!   is-luks <path>              — probe for a LUKS header
+//!   dump <path>                 — show parsed luksDump header info
+//!   status <mapper-name>        — is a mapped device active
+//!   format <path> [--key-file F]— luksFormat (DESTRUCTIVE, needs --yes)
+//!   open <path> <name> [--key-file F]
+//!   close <name>
 
-use std::process::{exit, Command};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-fn usage() -> ! {
-    eprintln!("usage: sigmaos-mint-encryption-tool <command> [args]");
-    eprintln!("commands:");
-    eprintln!("  luks-format <device> [--cipher C] [--key-size BITS]   format LUKS2");
-    eprintln!("  open <device> <name> [--key-file F]                unlock to /dev/mapper/<name>");
-    eprintln!("  close <name>                                       lock mapper device");
-    eprintln!("  status [device|name]                               show LUKS status");
-    eprintln!("  luks-dump <device>                                 dump LUKS header info");
-    eprintln!("  is-luks <device>                                   exit 0 if LUKS-formatted");
-    exit(2);
+use mint_encryption_tool::{is_active, is_luks, luks_close, luks_dump, luks_format, luks_open};
+
+fn fail(msg: impl std::fmt::Display) -> ExitCode {
+    eprintln!("sigmaos-mint-crypt: {msg}");
+    ExitCode::FAILURE
 }
 
-fn run(args: &[String]) -> i32 {
-    let status = Command::new("cryptsetup")
-        .args(args)
-        .status()
-        .unwrap_or_else(|e| {
-            eprintln!("sigmaos-mint-encryption-tool: cryptsetup: {e}");
-            exit(127);
-        });
-    status.code().unwrap_or(1)
+fn usage() -> ! {
+    eprintln!(
+        "usage: sigmaos-mint-crypt <command>\n\
+         \n\
+         commands:\n\
+         \x20 is-luks <path>\n\
+         \x20 dump <path>\n\
+         \x20 status <mapper-name>\n\
+         \x20 format <path> --yes [--key-file F]\n\
+         \x20 open <path> <name> [--key-file F]\n\
+         \x20 close <name>"
+    );
+    std::process::exit(2);
 }
 
 fn opt_value(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
-fn strip_flags(args: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut skip = false;
-    for a in args {
-        if skip {
-            skip = false;
-            continue;
-        }
-        if a.starts_with("--") {
-            skip = true; // flag with value
-            continue;
-        }
-        out.push(a.clone());
-    }
-    out
-}
-
-fn main() {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
         usage();
     }
-    let positional = strip_flags(&args[1..]);
-    let code = match args[0].as_str() {
-        "luks-format" => {
-            let Some(dev) = positional.first() else {
-                usage()
+    let Some((cmd, rest)) = args.split_first() else {
+        usage();
+    };
+    match cmd.as_str() {
+        "is-luks" => {
+            let Some(p) = rest.first() else {
+                return fail("usage: is-luks <path>");
             };
-            let mut cargs = vec!["luksFormat".to_string(), dev.clone()];
-            if let Some(c) = opt_value(&args[1..], "--cipher") {
-                cargs.push("--cipher".into());
-                cargs.push(c);
+            if is_luks(Path::new(p)) {
+                println!("{p}: LUKS");
+                ExitCode::SUCCESS
+            } else {
+                println!("{p}: not LUKS");
+                ExitCode::FAILURE
             }
-            if let Some(k) = opt_value(&args[1..], "--key-size") {
-                cargs.push("--key-size".into());
-                cargs.push(k);
-            }
-            run(&cargs)
         }
-        "open" => {
-            if positional.len() < 2 {
-                usage();
-            }
-            let mut cargs = vec![
-                "open".to_string(),
-                positional[0].clone(),
-                positional[1].clone(),
-            ];
-            if let Some(kf) = opt_value(&args[1..], "--key-file") {
-                cargs.push("--key-file".into());
-                cargs.push(kf);
-            }
-            run(&cargs)
-        }
-        "close" => {
-            let Some(name) = positional.first() else {
-                usage()
+        "dump" => {
+            let Some(p) = rest.first() else {
+                return fail("usage: dump <path>");
             };
-            run(&["close".to_string(), name.clone()])
+            match luks_dump(Path::new(p)) {
+                Ok(h) => {
+                    println!("version:   {}", h.version);
+                    println!("uuid:      {}", h.uuid);
+                    if let Some(c) = &h.cipher {
+                        println!("cipher:    {c}");
+                    }
+                    if let Some(c) = &h.cipher_mode {
+                        println!("mode:      {c}");
+                    }
+                    if let Some(hh) = &h.hash {
+                        println!("hash:      {hh}");
+                    }
+                    println!("keyslots:  {}", h.keyslots.len());
+                    for t in &h.tokens {
+                        println!("token:     {t}");
+                    }
+                    for d in &h.digests {
+                        println!("digest:    {d}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
         }
         "status" => {
-            if positional.is_empty() {
-                run(&["status".to_string()])
+            let Some(name) = rest.first() else {
+                return fail("usage: status <mapper-name>");
+            };
+            if is_active(name) {
+                println!("{name}: active");
+                ExitCode::SUCCESS
             } else {
-                run(&["status".to_string(), positional[0].clone()])
+                println!("{name}: inactive");
+                ExitCode::FAILURE
             }
         }
-        "luks-dump" => {
-            let Some(dev) = positional.first() else {
-                usage()
+        "format" => {
+            let Some(p) = rest.first() else {
+                return fail("usage: format <path> --yes [--key-file F]");
             };
-            run(&["luksDump".to_string(), dev.clone()])
+            if !rest.iter().any(|a| a == "--yes") {
+                return fail("format destroys data — pass --yes to confirm");
+            }
+            let kf = opt_value(rest, "--key-file").map(PathBuf::from);
+            match luks_format(Path::new(p), kf.as_deref()) {
+                Ok(()) => {
+                    println!("formatted {p} as LUKS2");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
         }
-        "is-luks" => {
-            let Some(dev) = positional.first() else {
-                usage()
+        "open" => {
+            let (Some(p), Some(name)) = (rest.first(), rest.get(1)) else {
+                return fail("usage: open <path> <name> [--key-file F]");
             };
-            let code = run(&["isLuks".to_string(), dev.clone()]);
-            println!("{}: {}", dev, if code == 0 { "LUKS" } else { "not LUKS" });
-            code
+            let kf = opt_value(rest, "--key-file").map(PathBuf::from);
+            match luks_open(Path::new(p), name, kf.as_deref()) {
+                Ok(()) => {
+                    println!("opened {p} as /dev/mapper/{name}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
         }
-        other => {
-            eprintln!("sigmaos-mint-encryption-tool: unknown command: {other}");
-            usage();
+        "close" => {
+            let Some(name) = rest.first() else {
+                return fail("usage: close <name>");
+            };
+            match luks_close(name) {
+                Ok(()) => {
+                    println!("closed {name}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
         }
-    };
-    exit(code);
+        _ => usage(),
+    }
 }
