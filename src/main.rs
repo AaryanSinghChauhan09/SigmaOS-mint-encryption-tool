@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-mint-encryption-tool — LUKS management CLI.
 //!
 //! Commands:
