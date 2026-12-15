@@ -19,9 +19,7 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-mint-crypt <command>\n\
+const USAGE: &str = "usage: sigmaos-mint-crypt <command>\n\
          \n\
          commands:\n\
          \x20 is-luks <path>\n\
@@ -29,9 +27,16 @@ fn usage() -> ! {
          \x20 status <mapper-name>\n\
          \x20 format <path> --yes [--key-file F]\n\
          \x20 open <path> <name> [--key-file F]\n\
-         \x20 close <name>"
-    );
+         \x20 close <name>";
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
     std::process::exit(2);
+}
+
+fn help() -> ! {
+    println!("{USAGE}");
+    std::process::exit(0);
 }
 
 fn opt_value(args: &[String], flag: &str) -> Option<String> {
@@ -44,7 +49,7 @@ fn opt_value(args: &[String], flag: &str) -> Option<String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        usage();
+        help();
     }
     let Some((cmd, rest)) = args.split_first() else {
         usage();
