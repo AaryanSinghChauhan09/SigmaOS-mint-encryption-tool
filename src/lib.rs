@@ -5,7 +5,6 @@
 //! Real implementation over `cryptsetup`: LUKS header probing
 //! (`isLuks`), `luksFormat`/`luksOpen`/`luksClose`/`status`, and parsing
 //! of `luksDump` output into typed header/keyslot/token/digest info.
-//! Inspired by Linux Mint's mintencrypt/mintstick tools.
 //!
 //! Binary is `SIGMAOS_CRYPTSETUP` or `cryptsetup`.
 
