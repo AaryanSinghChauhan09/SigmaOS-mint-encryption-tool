@@ -104,7 +104,7 @@ pub fn parse_luks_dump(text: &str) -> Option<LuksHeader> {
             match k.trim() {
                 "Version" => h.version = v.parse().unwrap_or(0),
                 "UUID" => h.uuid = v.to_string(),
-                "Cipher" => h.cipher = Some(v.to_string()),
+                "Cipher" | "Cipher name" => h.cipher = Some(v.to_string()),
                 "Cipher mode" => h.cipher_mode = Some(v.to_string()),
                 "Hash" => h.hash = Some(v.to_string()),
                 _ => {}
