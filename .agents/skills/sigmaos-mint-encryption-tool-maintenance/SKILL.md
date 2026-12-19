@@ -1,6 +1,6 @@
 ---
 name: sigmaos-mint-encryption-tool-maintenance
-description: Maintain SigmaOS-mint-encryption-tool (system): Encryption tool for SigmaOS SigmaOS-native component
+description: "Maintain SigmaOS-mint-encryption-tool (system): Encryption tool for SigmaOS SigmaOS-native component"
 ---
 
 # SigmaOS-mint-encryption-tool Maintenance & Parity Skill
