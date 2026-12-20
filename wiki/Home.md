@@ -1,6 +1,6 @@
 # SigmaOS-mint-encryption-tool
 
-Encryption tool for SigmaOS SigmaOS-native component
+SigmaOS-mint-encryption-tool — LUKS management CLI.
 
 ## Overview
 
