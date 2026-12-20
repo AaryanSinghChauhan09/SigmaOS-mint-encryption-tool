@@ -3,7 +3,7 @@ name = "SigmaOS-mint-encryption-tool"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Encryption tool for SigmaOS SigmaOS-native component"
+description = "SigmaOS-mint-encryption-tool — LUKS management CLI"
 upstream = []
 
 [contract]
