@@ -7,7 +7,7 @@ description = "SigmaOS-mint-encryption-tool — LUKS management CLI"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-mint-encryption-tool"]
 depends_on = ["SigmaOS-system"]
 
 [maturity]
