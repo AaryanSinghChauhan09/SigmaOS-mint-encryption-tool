@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Encryption tool for SigmaOS SigmaOS-native component
+- **Description:** SigmaOS-mint-encryption-tool — LUKS management CLI
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-mint-encryption-tool` · Version `0.1.0` · Kind `-mint-encryption-tool` · Category `sigmaos`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
