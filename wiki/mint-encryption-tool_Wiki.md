@@ -6,7 +6,7 @@ SigmaOS-mint-encryption-tool — LUKS management CLI
 
 SigmaOS-mint-encryption-tool is a SigmaOS component. **Language:** rust · **Tier:** 2 · **Stability:** beta
 
-**Provides:** `component`
+**Provides:** `sigmaos-mint-encryption-tool`
 
 **Depends on:** `SigmaOS-system`
 
