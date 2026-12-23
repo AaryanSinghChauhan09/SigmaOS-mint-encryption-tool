@@ -3,7 +3,7 @@ name = "SigmaOS-mint-encryption-tool"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS-mint-encryption-tool — LUKS management CLI"
+description = "LUKS management CLI"
 
 [lib]
 name = "mint_encryption_tool"

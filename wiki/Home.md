@@ -1,10 +1,10 @@
 # SigmaOS-mint-encryption-tool
 
-SigmaOS-mint-encryption-tool — LUKS management CLI.
+LUKS management CLI.
 
 ## Overview
 
-`SigmaOS-mint-encryption-tool` — SigmaOS-mint-encryption-tool — LUKS management CLI. It follows the fleet-wide
+`SigmaOS-mint-encryption-tool` — LUKS management CLI. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 

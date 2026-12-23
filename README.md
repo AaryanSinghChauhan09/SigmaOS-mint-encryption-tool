@@ -1,6 +1,6 @@
 # SigmaOS-mint-encryption-tool
 
-- **Description:** SigmaOS-mint-encryption-tool — LUKS management CLI
+- **Description:** LUKS management CLI
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~401 non-empty LOC
 - **Tests:** `tests/` present
